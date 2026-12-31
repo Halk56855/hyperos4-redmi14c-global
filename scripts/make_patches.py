@@ -4,7 +4,7 @@
 Usage: python3 make_patches.py WORK_FOLDER [ADB_PUBLIC_KEY]
 Every edit must match exactly once: with a different ROM version this stops instead of guessing.
 """
-import json, os, re, sys
+import json, os, re, shutil, sys
 
 work = os.path.abspath(sys.argv[1])
 key = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else None
@@ -28,6 +28,14 @@ def edit(src, name, changes, append=""):
 def save(name, data):
     with open(f"{out}/{name}.json", "w") as f:
         json.dump(data, f, indent=1)
+
+
+def lake_file(p):
+    # Keep a copy in patched/ so the 14C product tree can be deleted early on CI.
+    dst = f"{out}/files{p}"
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(f"{work}/fs/lake/product{p}", dst)
+    return dst
 
 
 # vendor (14C): Android 17 has no VINTF matrix 6, the lowest one is 7
@@ -61,7 +69,7 @@ product = {
                                                     [("</compatibility-matrix>", hals + "</compatibility-matrix>")]),
         "/etc/build.prop": edit("dew/product/etc/build.prop", "product_build.prop", props,
                                 "persist.sys.usb.config=adb\n" if key else ""),
-        **{p: f"{work}/fs/lake/product{p}" for p in (
+        **{p: lake_file(p) for p in (
             "/overlay/DevicesAndroidOverlay.apk", "/overlay/DevicesOverlay.apk", "/overlay/SettingsRroDeviceTypeOverlay.apk",
             "/etc/displayconfig/display_id_4627039422300187648.xml",
             "/etc/displayconfig/multi_factor_thermal_brightness_control.xml",
