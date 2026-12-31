@@ -1,0 +1,130 @@
+name: Build HyperOS 4 port (Redmi 14C Global)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'patches/**'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: port-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEW_FILE: dew_global-ota_full-OS4.0.9.0.XBNMIXM-user-17.0-2c53a02328.zip
+  DEW_URL: https://cdnorg.d.miui.com/OS4.0.9.0.XBNMIXM/dew_global-ota_full-OS4.0.9.0.XBNMIXM-user-17.0-2c53a02328.zip
+  LAKE_FILE: lake_global_images_OS3.0.307.0.WGTMIXM_20260921.0000.00_16.0_global_1f77e5d8d7.tgz
+  LAKE_URL: https://cdnorg.d.miui.com/OS3.0.307.0.WGTMIXM/lake_global_images_OS3.0.307.0.WGTMIXM_20260921.0000.00_16.0_global_1f77e5d8d7.tgz
+  CI_CLEAN: '1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v2.0.0
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          docker-images: true
+          large-packages: true
+          swap-storage: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            aria2 ca-certificates curl erofs-utils android-sdk-libsparse-utils \
+            python3 libdeflate0 liblz4-1 liblzma5 libselinux1 libuuid1 libxxhash0 libzstd1 zlib1g
+          # Ubuntu 24.04 ships erofs-utils 1.7.1, which mishandles --tar input at this size.
+          # Use the Debian 1.8.6 build (same dependencies, supports --mkfs-time and --workers).
+          erofs_deb=erofs-utils_1.8.6-1_amd64.deb
+          curl -fsSL --retry 5 -o "/tmp/$erofs_deb" "https://deb.debian.org/debian/pool/main/e/erofs-utils/$erofs_deb"
+          echo "81042b8c0c3eb63699aa7d0763dceedc675a747d9f5cfebf914b4160233f411e  /tmp/$erofs_deb" | sha256sum -c -
+          mkdir -p "$HOME/.local/erofs"
+          dpkg-deb -x "/tmp/$erofs_deb" "$HOME/.local/erofs"
+          "$HOME/.local/erofs/usr/bin/mkfs.erofs" --version
+          "$HOME/.local/erofs/usr/bin/fsck.erofs" --version
+          df -h /
+
+      - name: Install lpmake and lpunpack
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          base="https://raw.githubusercontent.com/whyshhnuv/lpunpack-lpmake-mirror/da4dd13276e40d524286f343c4d59c7c5dfe8594/binary"
+          curl -fsSL --retry 5 -o "$HOME/.local/bin/lpmake" "$base/lpmake"
+          curl -fsSL --retry 5 -o "$HOME/.local/bin/lpunpack" "$base/lpunpack"
+          echo "ea077cf98e2178828c9376a03d5dec0cc98b59458c2a0b94cda9e59b4218467a  $HOME/.local/bin/lpmake" | sha256sum -c -
+          echo "32977bb4efc3f9c1dae693fda76a0ebbe0e52774ebbddd251114a4436738d52b  $HOME/.local/bin/lpunpack" | sha256sum -c -
+          chmod +x "$HOME/.local/bin/lpmake" "$HOME/.local/bin/lpunpack"
+          file "$HOME/.local/bin/lpmake" "$HOME/.local/bin/lpunpack" || true
+          {
+            echo "$HOME/.local/erofs/usr/bin"
+            echo "$HOME/.local/bin"
+          } >> "$GITHUB_PATH"
+
+      - name: Download official ROMs
+        run: |
+          mkdir -p roms
+          aria2c -x 16 -s 16 -k 1M --max-connection-per-server=16 --file-allocation=none \
+            --console-log-level=warn --summary-interval=30 --auto-file-renaming=false --allow-overwrite=true \
+            -d roms -o "$DEW_FILE" "$DEW_URL"
+          aria2c -x 16 -s 16 -k 1M --max-connection-per-server=16 --file-allocation=none \
+            --console-log-level=warn --summary-interval=30 --auto-file-renaming=false --allow-overwrite=true \
+            -d roms -o "$LAKE_FILE" "$LAKE_URL"
+          ls -lh roms
+
+      - name: Build port
+        run: |
+          df -h /
+          WORK="$RUNNER_TEMP/work" bash scripts/build.sh
+          df -h /
+
+      - name: Prepare release files
+        run: |
+          mkdir -p dist
+          cp "$RUNNER_TEMP/work/out/SHA256SUMS" dist/
+          cp "$RUNNER_TEMP/work/out/"{boot,init_boot,vendor_boot,dtbo,vbmeta,vbmeta_system,vbmeta_vendor}.img dist/
+          split -b 1800M -d -a 2 "$RUNNER_TEMP/work/out/super.img" dist/super.img.part-
+          (cd dist && sha256sum super.img.part-* > super.img.parts.sha256)
+          ls -lh dist
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: hyperos4-redmi14c-global-build-${{ github.run_number }}
+          path: dist/
+          retention-days: 30
+          compression-level: 0
+
+      - name: Publish GitHub release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="lake-3.0.307-dew-4.0.9.0-build${GITHUB_RUN_NUMBER}"
+          cat > notes.md <<'EOF'
+          Port of **HyperOS 4 Global** for the Redmi 15C (`dew`, `OS4.0.9.0.XBNMIXM`) to the Redmi 14C 4G (`lake`), based on the stock **HyperOS 3 Global `OS3.0.307.0.WGTMIXM`** firmware.
+
+          These are the build outputs from GitHub Actions, in split form for GitHub's 2 GB asset limit:
+
+          - `super.img.part-00`, `super.img.part-01`, ... — join them first:
+            `cat super.img.part-* > super.img`
+          - `boot.img`, `init_boot.img`, `vendor_boot.img`, `dtbo.img`, `vbmeta*.img`
+          - `SHA256SUMS` — verify the joined images with `sha256sum -c SHA256SUMS`
+
+          Follow the flashing instructions in the repository README. Flashing erases all data; use at your own risk.
+          EOF
+          gh release create "$tag" dist/* \
+            --title "HyperOS 4 port for Redmi 14C (lake) — build ${GITHUB_RUN_NUMBER}" \
+            --notes-file notes.md \
+            --latest
