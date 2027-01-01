@@ -25,8 +25,17 @@ case $mode in
   *) sed -n 2,5p "$0"; exit 2;;
 esac
 case $mode in stock|port) [ "$2" = ERASE-MY-DATA ] || stop "add ERASE-MY-DATA as the second argument";; esac
+if [ "$mode" = stock ] && [ ! -f "$W/stock/.ok" ]; then
+  LAKE=$R/roms/lake_global_images_OS3.0.307.0.WGTMIXM_20260921.0000.00_16.0_global_1f77e5d8d7.tgz
+  [ -f "$LAKE" ] || stop "the official 14C ROM is not in roms/. Download it as shown in step 4 of the README"
+  echo "Extracting the official 14C images from the ROM (about 2 minutes)..."
+  mkdir -p "$W/stock"
+  L=(); for p in vbmeta vbmeta_system vbmeta_vendor boot init_boot vendor_boot dtbo super; do L+=("*/images/$p.img"); done
+  tar -xzf "$LAKE" -C "$W/stock" --strip-components=2 --wildcards "${L[@]}" || stop "could not unpack the official 14C ROM"
+fi
 if [ $mode != check ]; then
   echo "Checking the images..."; (cd "$D" && sha256sum -c --quiet "$S") || stop "an image is missing or does not match"
+  [ "$mode" = stock ] && touch "$D/.ok"
   if [ -n "$WIN" ]; then
     echo "Checking that Windows reads the same images..."
     while read -r h n; do

@@ -44,7 +44,7 @@ Estos resultados vienen del port EEA probado de olilio3; la compilación Global 
 
 - Un **Redmi 14C 4G** que se identifique como `lake`, con el bootloader **desbloqueado**.
 - Un PC con **Linux**, o con **Windows 11 / Windows 10 (versión 2004 o posterior)**, con unos **60 GB** libres (en Windows, en el disco `C:`) y un buen cable USB.
-- Lo construí e instalé en un Linux basado en Arch. **El método para Windows usa las mismas herramientas, pero aún nadie lo ha probado en un Windows real.** Tampoco están probadas otras distribuciones de Linux.
+- El port EEA original se construyó e instaló en un Linux basado en Arch. Esta variante Global se construye con GitHub Actions en Ubuntu; **el método local para Windows usa las mismas herramientas, pero aún nadie lo ha probado en un Windows real.** Tampoco están probadas otras distribuciones de Linux.
 - Batería al **60 % o más**.
 - Una **copia completa** de tus fotos, chats y archivos, guardada **fuera** del móvil.
 - Las contraseñas de tus cuentas de Google y Xiaomi. El móvil puede pedirlas después del borrado.
@@ -152,7 +152,7 @@ Este paso no toca el móvil. Puedes construir **en GitHub Actions** (sin PC) o *
 #### Opción A: GitHub Actions (construcción en la nube)
 
 1. Abre la pestaña [Actions](https://github.com/Halk56855/hyperos4-redmi14c-global/actions) y ejecuta **Build HyperOS 4 port (Redmi 14C Global)** (`Run workflow`). Descarga las dos ROM oficiales, construye el port, lo verifica y publica una release de GitHub llamada `lake-3.0.307-dew-4.0.9.0-buildN`.
-2. Descarga los archivos de esa release (o del artefacto del flujo de trabajo) en `work/out/` dentro del repositorio clonado.
+2. Crea `work/out` (`mkdir -p work/out`) y descarga ahí los archivos de esa release (o del artefacto del flujo de trabajo).
 3. Dentro de `work/out/`, une las partes de `super.img` (GitHub limita cada archivo de release a 2 GB) y verifica las imágenes:
 
    ```bash
@@ -163,7 +163,7 @@ Este paso no toca el móvil. Puedes construir **en GitHub Actions** (sin PC) o *
 
 4. Continúa en el paso 6 desde la raíz del repositorio (`cd ../..`).
 
-En Linux solo necesitas `fastboot` y `sha256sum` para flashear; no hace falta descargar las ROM ni ejecutar la construcción local.
+En Linux solo necesitas `fastboot`, `sha256sum` y (para volver al sistema oficial) `tar`; no hace falta descargar las ROM ni ejecutar la construcción local.
 
 #### Opción B: construcción local (Linux o WSL2 en Windows)
 
@@ -234,7 +234,7 @@ Esto instala el HyperOS 3 oficial y **lo borra todo**. Con el móvil en modo fas
 bash scripts/flash.sh stock ERASE-MY-DATA
 ```
 
-Lo probé antes de instalar el port. Conserva la carpeta `work`: hace falta para volver atrás.
+Si construiste en local, conserva la carpeta `work`: ya contiene las imágenes oficiales. Si usaste GitHub Actions, descarga la ROM del 14C del paso 4 en `roms/`; `flash.sh` la extrae y la comprueba automáticamente.
 
 ## Si algo va mal
 

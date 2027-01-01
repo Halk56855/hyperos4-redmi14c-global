@@ -44,7 +44,7 @@ These results come from the tested EEA port by olilio3; the Global build uses th
 
 - A **Redmi 14C 4G** that identifies itself as `lake`, with its bootloader **unlocked**.
 - A PC with **Linux**, or **Windows 11 / Windows 10 (version 2004 or newer)**, with about **60 GB** free (on drive `C:` in Windows) and a good USB cable.
-- I built and installed it on Arch-based Linux. **The Windows method uses the same tools, but nobody has tried it on a real Windows PC yet.** Other Linux distributions are untested too.
+- The original EEA port was built and installed on Arch-based Linux. This Global variant is built by GitHub Actions on Ubuntu; **the local Windows method uses the same tools, but nobody has tried it on a real Windows PC yet.** Other Linux distributions are untested too.
 - Battery at **60 % or more**.
 - A **full backup** of your photos, chats and files, stored **outside** the phone.
 - Your Google and Xiaomi account passwords. The phone may ask for them after the wipe.
@@ -152,7 +152,7 @@ This step doesn't touch the phone. You can build **on GitHub Actions** (no PC ne
 #### Option A: GitHub Actions (cloud build)
 
 1. Open the [Actions](https://github.com/Halk56855/hyperos4-redmi14c-global/actions) tab and run **Build HyperOS 4 port (Redmi 14C Global)** (`Run workflow`). It downloads both official ROMs, builds the port, verifies it and publishes a GitHub release named `lake-3.0.307-dew-4.0.9.0-buildN`.
-2. Download the files from that release (or the workflow artifact) into `work/out/` inside the cloned repo.
+2. Create `work/out` (`mkdir -p work/out`) and download the files from that release (or the workflow artifact) into it.
 3. Inside `work/out/`, join the split `super.img` parts (GitHub limits each release file to 2 GB) and verify the images:
 
    ```bash
@@ -163,7 +163,7 @@ This step doesn't touch the phone. You can build **on GitHub Actions** (no PC ne
 
 4. Continue at step 6 from the repository root (`cd ../..`).
 
-Linux only needs `fastboot` and `sha256sum` for flashing; you don't need to download the ROMs or run the local build.
+Linux only needs `fastboot`, `sha256sum` and (for going back to the official system) `tar`; you don't need to download the ROMs or run the local build.
 
 #### Option B: local build (Linux or Windows WSL2)
 
@@ -234,7 +234,7 @@ This installs the official HyperOS 3 and **erases everything**. With the phone i
 bash scripts/flash.sh stock ERASE-MY-DATA
 ```
 
-I tested this before installing the port. Keep the `work` folder: you need it to go back.
+If you built locally, keep the `work` folder: it already contains the official images. If you used GitHub Actions, download the 14C ROM from step 4 into `roms/`; `flash.sh` extracts and checks it automatically.
 
 ## If something goes wrong
 
