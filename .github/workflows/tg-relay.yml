@@ -150,10 +150,8 @@ jobs:
               log("MISSING", missing)
               small = [n for n in missing if not n.startswith("super.img.part-")]
               big = [n for n in missing if n.startswith("super.img.part-")]
-              for n in small:
+              for n in small + big:
                   await upload_file(n)
-              if big:
-                  await asyncio.gather(*(upload_file(n) for n in big))
               log("ALL_DONE")
 
           asyncio.run(main())
