@@ -1,0 +1,133 @@
+name: Temporary Telegram upload relay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_SESSION: ${{ secrets.TG_SESSION }}
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v2.0.0
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          docker-images: true
+          large-packages: true
+          swap-storage: false
+
+      - name: Install Telethon
+        run: |
+          python3 -m venv /tmp/v
+          /tmp/v/bin/pip install -q --disable-pip-version-check telethon==1.46.0
+
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/assets
+          cd /tmp/assets
+          gh release download lake-3.0.307-dew-4.0.9.0-build2 \
+            --repo Halk56855/hyperos4-redmi14c-global --pattern '*' --clobber
+          ls -lh
+          sha256sum -c super.img.parts.sha256
+          grep -v ' super.img$' SHA256SUMS | sha256sum -c -
+
+      - name: Upload remaining files to Telegram
+        run: |
+          cat > /tmp/relay.py <<'PY'
+          import asyncio, os, time
+          from telethon import TelegramClient
+          from telethon.sessions import StringSession
+          from telethon.errors import FloodWaitError
+          from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
+          from telethon.tl.types import DocumentAttributeFilename
+
+          ASSETS = "/tmp/assets"
+          INVITE = "SAEtdGsFv01lNTU0"
+          WANT_CHAT = 5375480637
+          ORDER = [
+              "super.img.parts.sha256",
+              "init_boot.img", "vendor_boot.img", "dtbo.img",
+              "vbmeta.img", "vbmeta_system.img", "vbmeta_vendor.img",
+              "super.img.part-00", "super.img.part-01", "super.img.part-02", "super.img.part-03",
+          ]
+          CAPTIONS = {
+              "super.img.parts.sha256": "super.img.parts.sha256 — بصمات أجزاء super.img الأربعة | للتحقق: sha256sum -c super.img.parts.sha256",
+              "super.img.part-00": "super.img.part-00 (1/4) — بعد تنزيل الأجزاء الأربعة: cat super.img.part-* > super.img",
+              "super.img.part-01": "super.img.part-01 (2/4) — super.img",
+              "super.img.part-02": "super.img.part-02 (3/4) — super.img",
+              "super.img.part-03": "super.img.part-03 (4/4) — super.img",
+              "vbmeta.img": "vbmeta.img (verification disabled)",
+          }
+
+          def log(*a):
+              print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+          async def main():
+              client = TelegramClient(
+                  StringSession(os.environ["TG_SESSION"]),
+                  int(os.environ["TG_API_ID"]), os.environ["TG_API_HASH"],
+              )
+              await client.connect()
+              if not await client.is_user_authorized():
+                  raise SystemExit("Telegram session is not authorized")
+              info = await client(CheckChatInviteRequest(INVITE))
+              chat = getattr(info, "chat", None)
+              if chat is None:
+                  res = await client(ImportChatInviteRequest(INVITE))
+                  chat = res.chats[0]
+              log("TARGET", type(chat).__name__, getattr(chat, "id", None), getattr(chat, "title", None))
+              if getattr(chat, "id", None) != WANT_CHAT:
+                  raise SystemExit("Unexpected chat id")
+
+              for name in ORDER:
+                  path = os.path.join(ASSETS, name)
+                  size = os.path.getsize(path)
+                  done = {"last": 0, "t": time.time()}
+                  def cb(sent, total, name=name, done=done):
+                      now = time.time()
+                      if sent == total or sent - done["last"] >= 128 * 1024 * 1024 or now - done["t"] >= 20:
+                          log(f"  {name}: {sent/1048576:.0f}/{total/1048576:.0f} MiB")
+                          done["last"] = sent
+                          done["t"] = now
+                  for attempt in range(1, 9):
+                      try:
+                          log(f"UPLOAD start {name} ({size/1048576:.1f} MiB) attempt {attempt}")
+                          t0 = time.time()
+                          msg = await client.send_file(
+                              chat, path,
+                              caption=CAPTIONS.get(name, name),
+                              force_document=True,
+                              attributes=[DocumentAttributeFilename(name)],
+                              progress_callback=cb,
+                          )
+                          log(f"UPLOAD done {name} id={msg.id} in {time.time()-t0:.0f}s")
+                          break
+                      except FloodWaitError as e:
+                          log(f"FLOOD_WAIT {e.seconds}s on {name}")
+                          await asyncio.sleep(e.seconds + 2)
+                      except Exception as e:
+                          log(f"ERROR {type(e).__name__}: {e} on {name}; retrying")
+                          await asyncio.sleep(5)
+                          try:
+                              await client.connect()
+                          except Exception:
+                              pass
+                  else:
+                      raise RuntimeError("failed too many times: " + name)
+              await client.disconnect()
+              log("ALL_DONE")
+
+          asyncio.run(main())
+          PY
+          /tmp/v/bin/python /tmp/relay.py
