@@ -9,7 +9,7 @@ permissions:
 jobs:
   upload:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 180
     env:
       TG_API_ID: ${{ secrets.TG_API_ID }}
       TG_API_HASH: ${{ secrets.TG_API_HASH }}
@@ -73,59 +73,87 @@ jobs:
           def log(*a):
               print(time.strftime("%H:%M:%S"), *a, flush=True)
 
-          async def main():
-              client = TelegramClient(
+          def make_client():
+              return TelegramClient(
                   StringSession(os.environ["TG_SESSION"]),
                   int(os.environ["TG_API_ID"]), os.environ["TG_API_HASH"],
               )
-              await client.connect()
-              if not await client.is_user_authorized():
-                  raise SystemExit("Telegram session is not authorized")
+
+          async def get_chat(client):
               info = await client(CheckChatInviteRequest(INVITE))
               chat = getattr(info, "chat", None)
               if chat is None:
                   res = await client(ImportChatInviteRequest(INVITE))
                   chat = res.chats[0]
-              log("TARGET", type(chat).__name__, getattr(chat, "id", None), getattr(chat, "title", None))
               if getattr(chat, "id", None) != WANT_CHAT:
-                  raise SystemExit("Unexpected chat id")
+                  raise RuntimeError("Unexpected chat id")
+              return chat
 
-              for name in ORDER:
-                  path = os.path.join(ASSETS, name)
-                  size = os.path.getsize(path)
-                  done = {"last": 0, "t": time.time()}
-                  def cb(sent, total, name=name, done=done):
-                      now = time.time()
-                      if sent == total or sent - done["last"] >= 128 * 1024 * 1024 or now - done["t"] >= 20:
-                          log(f"  {name}: {sent/1048576:.0f}/{total/1048576:.0f} MiB")
-                          done["last"] = sent
-                          done["t"] = now
-                  for attempt in range(1, 9):
+          async def upload_file(name):
+              path = os.path.join(ASSETS, name)
+              size = os.path.getsize(path)
+              for attempt in range(1, 9):
+                  client = make_client()
+                  try:
+                      await client.connect()
+                      if not await client.is_user_authorized():
+                          raise RuntimeError("Telegram session is not authorized")
+                      chat = await get_chat(client)
+                      done = {"last": 0, "t": time.time()}
+                      def cb(sent, total, name=name, done=done):
+                          now = time.time()
+                          if sent == total or sent - done["last"] >= 128 * 1024 * 1024 or now - done["t"] >= 20:
+                              log(f"  {name}: {sent/1048576:.0f}/{total/1048576:.0f} MiB")
+                              done["last"] = sent
+                              done["t"] = now
+                      log(f"UPLOAD start {name} ({size/1048576:.1f} MiB) attempt {attempt}")
+                      t0 = time.time()
+                      msg = await client.send_file(
+                          chat, path,
+                          caption=CAPTIONS.get(name, name),
+                          force_document=True,
+                          attributes=[DocumentAttributeFilename(name)],
+                          progress_callback=cb,
+                      )
+                      log(f"UPLOAD done {name} id={msg.id} in {time.time()-t0:.0f}s")
+                      return
+                  except FloodWaitError as e:
+                      log(f"FLOOD_WAIT {e.seconds}s on {name}")
+                      await asyncio.sleep(e.seconds + 2)
+                  except Exception as e:
+                      log(f"ERROR {type(e).__name__}: {e} on {name}; retrying")
+                      await asyncio.sleep(5)
+                  finally:
                       try:
-                          log(f"UPLOAD start {name} ({size/1048576:.1f} MiB) attempt {attempt}")
-                          t0 = time.time()
-                          msg = await client.send_file(
-                              chat, path,
-                              caption=CAPTIONS.get(name, name),
-                              force_document=True,
-                              attributes=[DocumentAttributeFilename(name)],
-                              progress_callback=cb,
-                          )
-                          log(f"UPLOAD done {name} id={msg.id} in {time.time()-t0:.0f}s")
-                          break
-                      except FloodWaitError as e:
-                          log(f"FLOOD_WAIT {e.seconds}s on {name}")
-                          await asyncio.sleep(e.seconds + 2)
-                      except Exception as e:
-                          log(f"ERROR {type(e).__name__}: {e} on {name}; retrying")
-                          await asyncio.sleep(5)
-                          try:
-                              await client.connect()
-                          except Exception:
-                              pass
-                  else:
-                      raise RuntimeError("failed too many times: " + name)
+                          await client.disconnect()
+                      except Exception:
+                          pass
+              raise RuntimeError("failed too many times: " + name)
+
+          async def main():
+              client = make_client()
+              await client.connect()
+              if not await client.is_user_authorized():
+                  raise SystemExit("Telegram session is not authorized")
+              chat = await get_chat(client)
+              log("TARGET", type(chat).__name__, getattr(chat, "id", None), getattr(chat, "title", None))
+              existing = set()
+              async for m in client.iter_messages(chat, limit=100):
+                  if m.document:
+                      for a in m.document.attributes:
+                          fn = getattr(a, "file_name", None)
+                          if fn:
+                              existing.add(fn)
               await client.disconnect()
+              log("EXISTING", sorted(existing))
+              missing = [n for n in ORDER if n not in existing]
+              log("MISSING", missing)
+              small = [n for n in missing if not n.startswith("super.img.part-")]
+              big = [n for n in missing if n.startswith("super.img.part-")]
+              for n in small:
+                  await upload_file(n)
+              if big:
+                  await asyncio.gather(*(upload_file(n) for n in big))
               log("ALL_DONE")
 
           asyncio.run(main())
